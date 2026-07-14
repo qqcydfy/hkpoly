@@ -1,0 +1,46 @@
+# Raw historical weather files (large collections of generated/source CSVs)
+/nowtemp_selected/
+/qiya_selected/
+/rainfcselect/
+/shidu_selected/
+/sofarmaxtemp_selected/
+/sunrad_selected/
+
+# Reproducible generated artifacts: snapshots, reports, predictions, and models
+/outputs/
+
+# Python caches, packaging, test, and coverage artifacts
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+/.pytest_cache/
+/.pytest_tmp/
+/.coverage
+/htmlcov/
+/build/
+/dist/
+
+# Local environments and secrets
+/.venv/
+/venv/
+/.env
+.env.*
+
+# IDE and Codex/agent-local metadata
+/.idea/
+/.vscode/
+/.agents/
+/.codex/
+
+# Common model/data caches if created outside outputs
+*.joblib
+*.pkl
+*.pickle
+*.parquet
+
+# Logs and operating-system files
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
