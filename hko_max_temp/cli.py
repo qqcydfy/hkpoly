@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import subprocess
+import sys
 
 import pandas as pd
 
@@ -15,6 +17,21 @@ from .api import (
     train_models,
 )
 from .features import DEFAULT_CUTOFFS
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _resolve_config_path(value: str | Path) -> Path:
+    """Resolve the bundled default config even when launched outside the repo."""
+    source = Path(value).expanduser()
+    if source.exists():
+        return source.resolve()
+    if str(value) == "live_config.toml":
+        bundled = PROJECT_ROOT / "live_config.toml"
+        if bundled.exists():
+            return bundled.resolve()
+    return source.resolve()
 
 
 def _cutoffs(value: str) -> tuple[str, ...]:
@@ -78,6 +95,38 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--output-dir", default="outputs")
     run.add_argument("--cutoffs", type=_cutoffs, default=DEFAULT_CUTOFFS)
     run.add_argument("--no-normalized", action="store_true")
+
+    dashboard = sub.add_parser("dashboard", help="Open the local paper-live dashboard")
+    dashboard.add_argument("--live-dir", default="outputs/live")
+    dashboard.add_argument("--model-dir", default="outputs/models")
+    dashboard.add_argument("--config", default="live_config.toml")
+    dashboard.add_argument("--port", type=int, default=8501)
+
+    live_run = sub.add_parser("live-run", help="Fetch, adapt, and run one manual live prediction")
+    live_run.add_argument("--live-dir", default="outputs/live")
+    live_run.add_argument("--model-dir", default="outputs/models")
+    live_run.add_argument("--config", default="live_config.toml")
+    live_run.add_argument("--started-at", help="ISO timestamp; primarily for controlled replay tests")
+    live_run.add_argument("--no-wait", action="store_true")
+    live_run.add_argument("--output")
+
+    collector = sub.add_parser("live-collect", help="Run the scheduled live collector and shadow predictions")
+    collector.add_argument("--live-dir", default="outputs/live")
+    collector.add_argument("--model-dir", default="outputs/models")
+    collector.add_argument("--config", default="live_config.toml")
+    collector.add_argument("--once", action="store_true", help="Perform one collection pass and return")
+
+    settle = sub.add_parser("live-settle", help="Fetch HKO actual maximum and settle paper predictions")
+    settle.add_argument("--date", help="YYYY-MM-DD; defaults to yesterday in Hong Kong")
+    settle.add_argument("--live-dir", default="outputs/live")
+    settle.add_argument("--config", default="live_config.toml")
+
+    retrain = sub.add_parser("live-retrain", help="Evaluate a gated live-data candidate without promotion")
+    retrain.add_argument("--live-dir", default="outputs/live")
+    retrain.add_argument("--snapshots", default="outputs/snapshots.csv.gz")
+    retrain.add_argument("--model-dir", default="outputs/models")
+    retrain.add_argument("--output-dir", default="outputs/live/candidates")
+    retrain.add_argument("--config", default="live_config.toml")
     return parser
 
 
@@ -101,6 +150,14 @@ def _prediction_row(snapshots, date: str | None, cutoff: str):
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command in {
+        "dashboard",
+        "live-run",
+        "live-collect",
+        "live-settle",
+        "live-retrain",
+    }:
+        args.config = str(_resolve_config_path(args.config))
     if args.command == "build":
         print("Loading raw data and building snapshot features...", flush=True)
         snapshots = build_snapshots(
@@ -190,6 +247,83 @@ def main(argv: list[str] | None = None) -> int:
             encoding="utf-8",
         )
         print(f"Complete. Outputs are in {output.resolve()}")
+        return 0
+
+    if args.command == "dashboard":
+        app = Path(__file__).with_name("dashboard.py").resolve()
+        command = [
+            sys.executable,
+            "-m",
+            "streamlit",
+            "run",
+            str(app),
+            "--server.headless",
+            "true",
+            "--server.port",
+            str(args.port),
+            "--browser.gatherUsageStats",
+            "false",
+            "--",
+            "--live-dir",
+            str(Path(args.live_dir).resolve()),
+            "--model-dir",
+            str(Path(args.model_dir).resolve()),
+            "--config",
+            args.config,
+        ]
+        return int(subprocess.call(command))
+
+    if args.command == "live-run":
+        from .live import run_live_prediction
+
+        started_at = pd.Timestamp(args.started_at) if args.started_at else None
+        result = run_live_prediction(
+            live_dir=args.live_dir,
+            model_dir=args.model_dir,
+            config_path=args.config,
+            started_at=started_at,
+            wait=not args.no_wait,
+        )
+        text = json.dumps(result, ensure_ascii=False, indent=2)
+        if args.output:
+            Path(args.output).write_text(text + "\n", encoding="utf-8")
+        print(text)
+        return 0 if result.get("status") == "completed" else 2
+
+    if args.command == "live-collect":
+        from .live import run_collector
+
+        result = run_collector(
+            live_dir=args.live_dir,
+            model_dir=args.model_dir,
+            config_path=args.config,
+            once=args.once,
+        )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "live-settle":
+        from .live import settle_live_date
+
+        result = settle_live_date(
+            args.date,
+            live_dir=args.live_dir,
+            config_path=args.config,
+        )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result.get("status") == "settled" else 2
+
+    if args.command == "live-retrain":
+        from .live_candidate import build_live_candidate
+
+        result = build_live_candidate(
+            live_dir=args.live_dir,
+            historical_snapshots=args.snapshots,
+            model_dir=args.model_dir,
+            output_dir=args.output_dir,
+            config_path=args.config,
+        )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     return 1
 

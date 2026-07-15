@@ -52,6 +52,48 @@ record = predict(snapshots.iloc[-1], model_dir="D:/findata/outputs/models")
 
 `PredictionRecord` 返回 0.1°C 点预测、P10/P50/P90、80% 区间、可配置温度档位概率、实际生成时间、模型版本和质量标记。
 
+## 一键纸面实盘
+
+实时功能读取 `apilink.md` 所列香港天文台数据集对应的固定 CSV/API，仍然以响应内容时间作为观测时间。现有 `predict` 和 `predict-verify` 行为不变。
+
+首次使用在 `lcc` 环境安装项目依赖，然后启动本地看盘：
+
+```powershell
+conda run -n lcc python -m pip install -e D:\findata
+conda run --no-capture-output -n lcc python -m hko_max_temp dashboard `
+  --model-dir D:\findata\outputs\models `
+  --live-dir D:\findata\outputs\live
+```
+
+命令启动后保持终端窗口开启，并在浏览器访问 `http://localhost:8501`。使用
+`--no-capture-output` 可以立即显示 Streamlit 的启动地址和运行日志；按 `Ctrl+C`
+停止看盘服务。
+
+浏览器页面的“启动今日预测”只在香港时间 12:00–13:30 可用。12:25 启动选择 12:30 并等待观测发布；12:37 启动选择已经过去的 12:30。程序绝不使用目标快照之后的观测。
+
+为了得到与训练相近的 10/20/30/60 分钟趋势，需要每天 11:25 开始预采集。安装 Windows 计划任务需要用户显式运行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File D:\findata\scripts\install_live_task.ps1
+```
+
+移除计划任务：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File D:\findata\scripts\uninstall_live_task.ps1
+```
+
+也可以手动使用独立入口：
+
+```powershell
+conda run -n lcc python -m hko_max_temp live-run
+conda run -n lcc python -m hko_max_temp live-collect --once
+conda run -n lcc python -m hko_max_temp live-settle
+conda run -n lcc python -m hko_max_temp live-retrain
+```
+
+实时原始响应、SQLite、不可变快照、预测和结算均写入 `outputs/live/`，该目录已被 Git 忽略。`full_collector` 是完整预采集结果，`click_only` 仅使用点击后数据；只有已结算且质量合格的 `full_collector` 快照能进入候选训练。候选至少需要 90 个完整日，且不会自动改写生产模型清单。
+
 ## 主要输出
 
 - `snapshots.csv.gz`：四时点建模特征。

@@ -4,14 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hko-max-temp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Leakage-safe rolling daily maximum temperature forecasting for HKO"
 requires-python = ">=3.11"
 dependencies = [
   "joblib>=1.4",
   "numpy>=2.0",
   "pandas>=2.2",
+  "requests>=2.32",
   "scikit-learn>=1.6",
+  "streamlit>=1.45",
 ]
 
 [project.scripts]
