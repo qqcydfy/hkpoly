@@ -3,7 +3,6 @@ collector_start = "1125"
 collector_end = "1355"
 poll_seconds = 120
 manual_poll_seconds = 60
-ready_delay_minutes = 15
 deadline_delay_minutes = 25
 core_max_age_minutes = 15
 rain_max_age_minutes = 20

@@ -32,7 +32,6 @@ class LiveConfig:
     collector_end: str = "1355"
     poll_seconds: int = 120
     manual_poll_seconds: int = 60
-    ready_delay_minutes: int = 15
     deadline_delay_minutes: int = 25
     core_max_age_minutes: int = 15
     rain_max_age_minutes: int = 20
@@ -70,7 +69,6 @@ def load_live_config(path: str | Path | None = None) -> LiveConfig:
         "collector_end",
         "poll_seconds",
         "manual_poll_seconds",
-        "ready_delay_minutes",
         "deadline_delay_minutes",
         "core_max_age_minutes",
         "rain_max_age_minutes",

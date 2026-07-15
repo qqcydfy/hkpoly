@@ -8,6 +8,7 @@ import pytest
 from hko_max_temp.data import TIMEZONE
 from hko_max_temp.live import (
     build_live_snapshot,
+    cutoff_data_gaps,
     run_collector,
     run_live_prediction,
     select_live_cutoff,
@@ -174,6 +175,22 @@ def test_live_snapshot_uses_no_observation_after_cutoff(tmp_path):
     assert snapshot.row["sofar_max_c_last"] == 21.1
     assert snapshot.row["official_forecast_c"] == 22.0
     assert snapshot.training_eligible
+    assert cutoff_data_gaps(
+        store,
+        ts("2025-01-15 12:45"),
+        "1230",
+        mode="full_collector",
+        started_at=None,
+    ) == []
+    assert set(
+        cutoff_data_gaps(
+            store,
+            ts("2025-01-15 13:00"),
+            "1300",
+            mode="full_collector",
+            started_at=None,
+        )
+    ) == {"temperature", "sofar", "humidity", "pressure", "solar"}
 
 
 def test_repeated_identical_observation_is_not_a_conflict(tmp_path):
@@ -240,6 +257,22 @@ def test_end_to_end_late_click_outputs_click_only(tmp_path):
     assert result["target_cutoff"] == "1230"
     assert set(result["predictions"]) == {"click_only"}
     assert result["predictions"]["click_only"]["point_c"] >= 21.1
+
+
+def test_manual_prediction_runs_as_soon_as_cutoff_content_is_ready(tmp_path):
+    now = ts("2025-01-15 12:31")
+    result = run_live_prediction(
+        live_dir=tmp_path / "live",
+        model_dir="outputs/models",
+        config=LiveConfig(),
+        started_at=now,
+        fetcher=FakeFetcher(),
+        now_fn=lambda: now,
+        wait=True,
+    )
+    assert result["status"] == "completed"
+    assert result["target_cutoff"] == "1230"
+    assert "click_only" in result["predictions"]
 
 
 def test_collector_locks_ready_shadow_cutoffs(tmp_path):

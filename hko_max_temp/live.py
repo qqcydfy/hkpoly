@@ -204,6 +204,45 @@ def build_live_snapshot(
     return LiveSnapshot(row=row, training_eligible=training_eligible, critical_errors=critical)
 
 
+def cutoff_data_gaps(
+    store: LiveStore,
+    date: pd.Timestamp,
+    cutoff: str,
+    *,
+    mode: str,
+    started_at: pd.Timestamp | None,
+) -> list[str]:
+    """Return sources whose latest safe content has not reached the cutoff.
+
+    Rain is deliberately not blocking: an incomplete rain issue uses the core
+    model, as specified by the live fallback policy.
+    """
+    date = pd.Timestamp(date)
+    if date.tzinfo is None:
+        date = date.tz_localize(TIMEZONE)
+    else:
+        date = date.tz_convert(TIMEZONE)
+    snapshot_time = cutoff_timestamp(date, cutoff)
+    available_since = started_at if mode == "click_only" else None
+    observations = store.load_observations(
+        date,
+        snapshot_time,
+        available_since=available_since,
+    )
+    gaps: list[str] = []
+    for source in ("temperature", "sofar", "humidity", "pressure", "solar"):
+        frame = observations.get(source)
+        if frame is None or frame.empty:
+            gaps.append(source)
+            continue
+        latest = pd.to_datetime(frame["event_time"]).max()
+        if latest < snapshot_time:
+            gaps.append(source)
+    if store.load_forecast_for_cutoff(date, snapshot_time) is None:
+        gaps.append("forecast")
+    return gaps
+
+
 def _artifact_for_row(row: pd.Series, model_dir: Path) -> Path:
     manifest = json.loads((model_dir / "model_manifest.json").read_text(encoding="utf-8"))
     cutoff = str(row["cutoff"]).zfill(4)
@@ -272,7 +311,6 @@ def run_live_prediction(
         started_at = started_at.tz_convert(TIMEZONE)
     cutoff = select_live_cutoff(started_at, config.cutoffs)
     target = cutoff_timestamp(started_at, cutoff)
-    ready_at = target + pd.Timedelta(minutes=config.ready_delay_minutes)
     deadline = target + pd.Timedelta(minutes=config.deadline_delay_minutes)
     store = LiveStore(live_dir)
     run_id = store.create_run(started_at, cutoff, run_kind="manual")
@@ -291,9 +329,21 @@ def run_live_prediction(
             first_collection = False
             last_errors = parsed.errors
             current = now_fn()
-            if current >= ready_at or not wait:
+            data_gaps = cutoff_data_gaps(
+                store,
+                started_at,
+                cutoff,
+                mode="click_only",
+                started_at=started_at,
+            )
+            data_ready = current >= target and not data_gaps
+            if data_ready or not wait or current >= deadline:
                 outputs: dict[str, Any] = {}
                 messages: list[str] = []
+                if data_gaps:
+                    messages.append(
+                        "cutoff data fallback: " + ",".join(data_gaps)
+                    )
                 for mode in ("full_collector", "click_only"):
                     snapshot = build_live_snapshot(
                         store,
@@ -338,6 +388,12 @@ def run_live_prediction(
                         "status": "failed",
                         "error": message,
                     }
+            elif data_gaps:
+                store.update_run(
+                    run_id,
+                    "waiting",
+                    "waiting for cutoff content: " + ",".join(data_gaps),
+                )
             if current >= deadline:
                 message = "Timed out waiting for fresh critical observations"
                 store.update_run(run_id, "failed", message, current)
@@ -380,12 +436,25 @@ def run_collector(
         first_collection = False
         for cutoff in config.cutoffs:
             target = cutoff_timestamp(current, cutoff)
-            ready = target + pd.Timedelta(minutes=config.ready_delay_minutes)
             deadline = target + pd.Timedelta(minutes=config.deadline_delay_minutes)
-            if current < ready:
+            if current < target:
                 continue
             run_id = f"shadow-{current.strftime('%Y%m%d')}-{cutoff}"
             store.create_run(target, cutoff, run_kind="shadow", run_id=run_id)
+            data_gaps = cutoff_data_gaps(
+                store,
+                current,
+                cutoff,
+                mode="full_collector",
+                started_at=None,
+            )
+            if data_gaps:
+                message = "waiting for cutoff content: " + ",".join(data_gaps)
+                if current >= deadline:
+                    store.update_run(run_id, "failed", message, current)
+                else:
+                    store.update_run(run_id, "waiting", message)
+                continue
             snapshot = build_live_snapshot(
                 store,
                 current,
