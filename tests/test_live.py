@@ -212,6 +212,32 @@ def test_repeated_identical_observation_is_not_a_conflict(tmp_path):
     assert click_loaded["temperature"].iloc[0]["available_time"] == ts("2025-01-15 12:42")
 
 
+def test_forecast_for_cutoff_uses_latest_prior_day_issue_without_future_revision(tmp_path):
+    store = LiveStore(tmp_path / "live")
+    store.store_parsed(
+        ParsedLiveData(
+            forecasts=[
+                {
+                    "date": ts("2025-01-15 00:00"),
+                    "official_forecast_c": 22.0,
+                    "update_time": ts("2025-01-14 11:30"),
+                    "available_time": ts("2025-01-14 11:31"),
+                },
+                {
+                    "date": ts("2025-01-15 00:00"),
+                    "official_forecast_c": 23.0,
+                    "update_time": ts("2025-01-15 12:05"),
+                    "available_time": ts("2025-01-15 12:06"),
+                },
+            ]
+        )
+    )
+
+    assert store.load_forecast_for_cutoff(
+        ts("2025-01-15 00:00"), ts("2025-01-15 12:00")
+    ) == 22.0
+
+
 class FakeFetcher:
     def __init__(self):
         self.payloads = {

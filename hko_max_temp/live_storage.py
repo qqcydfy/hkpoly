@@ -507,10 +507,10 @@ class LiveStore:
             row = connection.execute(
                 """
                 SELECT official_forecast_c FROM forecasts
-                WHERE forecast_date=? AND update_time>=? AND update_time<=?
+                WHERE forecast_date=? AND update_time<=?
                 ORDER BY update_time DESC, available_time ASC LIMIT 1
                 """,
-                (date.date().isoformat(), _ts(date.normalize()), _ts(cutoff_time)),
+                (date.date().isoformat(), _ts(cutoff_time)),
             ).fetchone()
         return None if row is None else float(row[0])
 
